@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="EV Tracker">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <title>EV Electricity Tracker</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0b1220; --panel:#141f31; --muted:#9aa9bd; --text:#f4f7fb; --accent:#7ce0a3; --line:#26364c; }
+    * { box-sizing:border-box; }
+    body { margin:0; min-height:100vh; background:linear-gradient(160deg,#111d30,var(--bg) 48%); color:var(--text); font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif; }
+    main { width:min(100% - 32px,460px); margin:0 auto; padding:calc(env(safe-area-inset-top) + 30px) 0 calc(env(safe-area-inset-bottom) + 28px); }
+    h1 { font-size:25px; margin:0 0 5px; letter-spacing:-.5px; }
+    .sub { color:var(--muted); font-size:14px; margin-bottom:27px; }
+    .card { background:rgba(20,31,49,.94); border:1px solid var(--line); border-radius:22px; padding:20px; margin-bottom:14px; box-shadow:0 12px 30px #0002; }
+    .eyebrow { color:var(--muted); font-size:11px; font-weight:700; letter-spacing:1.2px; text-transform:uppercase; }
+    .total { font-size:43px; line-height:1.15; font-weight:750; letter-spacing:-1.5px; margin:8px 0 3px; }
+    .unit { color:var(--muted); font-size:14px; }
+    label { display:block; font-size:14px; font-weight:650; margin-bottom:9px; }
+    .entry { display:flex; gap:9px; }
+    input { min-width:0; flex:1; background:#0b1423; border:1px solid #34465f; color:var(--text); border-radius:13px; padding:15px 13px; font-size:18px; outline:none; }
+    input:focus { border-color:var(--accent); }
+    button { border:0; border-radius:13px; padding:0 20px; background:var(--accent); color:#092014; font-weight:750; font-size:15px; }
+    button:active { transform:scale(.98); }
+    .stats { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+    .stat { background:#0e1929; border-radius:15px; padding:14px; }
+    .stat .value { font-size:21px; font-weight:700; margin-top:6px; }
+    .section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:14px; }
+    h2 { font-size:17px; margin:0; }
+    select { background:#0b1423; color:var(--text); border:1px solid #34465f; border-radius:10px; padding:8px 10px; font-size:14px; }
+    .history { display:flex; flex-direction:column; gap:0; }
+    .item { display:flex; justify-content:space-between; align-items:center; padding:12px 0; border-top:1px solid var(--line); }
+    .item small { display:block; color:var(--muted); margin-top:3px; }
+    .amount { font-weight:700; }
+    .actions { display:flex; gap:10px; flex-wrap:wrap; }
+    .secondary { background:#26364c; color:var(--text); padding:12px 14px; }
+    .danger { color:#ff9c9c; background:transparent; border:1px solid #68404a; padding:12px 14px; }
+    .empty { color:var(--muted); font-size:14px; padding:12px 0 3px; }
+    #message { min-height:18px; color:var(--accent); font-size:13px; margin-top:10px; }
+    footer { color:var(--muted); font-size:12px; text-align:center; padding:8px 8px 0; line-height:1.5; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>EV Electricity Tracker</h1>
+  <div class="sub">A simple log for your daily charging usage.</div>
+
+  <section class="card">
+    <div class="eyebrow">This month</div>
+    <div class="total" id="monthTotal">0.0</div>
+    <div class="unit">kWh consumed</div>
+  </section>
+
+  <section class="card">
+    <label for="usage">Today's consumption (kWh)</label>
+    <div class="entry">
+      <input id="usage" type="number" inputmode="decimal" min="0.01" step="0.01" placeholder="e.g. 8.9">
+      <button id="add">Add</button>
+    </div>
+    <div id="message" role="status"></div>
+  </section>
+
+  <section class="card">
+    <div class="stats">
+      <div class="stat">
+        <div class="eyebrow">This year</div>
+        <div class="value" id="yearTotal">0.0 kWh</div>
+      </div>
+      <div class="stat">
+        <div class="eyebrow">Entries this month</div>
+        <div class="value" id="entryCount">0</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="section-head">
+      <h2>History</h2>
+      <select id="historyYear" aria-label="History year"></select>
+    </div>
+    <div id="history" class="history"><div class="empty">No entries yet.</div></div>
+  </section>
+
+  <section class="card">
+    <div class="section-head"><h2>Data</h2></div>
+    <div class="actions">
+      <button class="secondary" id="export">Export CSV</button>
+      <button class="danger" id="clear">Delete all data</button>
+    </div>
+  </section>
+  <footer>Stored only in this browser on this device. Export a CSV backup before clearing browser data or changing devices.</footer>
+</main>
+<script>
+(() => {
+  const DB_NAME = 'ev-electricity-tracker';
+  const STORE = 'entries';
+  let db;
+  const $ = id => document.getElementById(id);
+  const fmt = n => Number(n).toLocaleString(undefined, {minimumFractionDigits:1, maximumFractionDigits:2});
+  const dateKey = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  const monthKey = key => key.slice(0,7);
+  const yearKey = key => key.slice(0,4);
+
+  function openDB() {
+    return new Promise((resolve,reject) => {
+      const req = indexedDB.open(DB_NAME,1);
+      req.onupgradeneeded = () => {
+        const store = req.result.createObjectStore(STORE,{keyPath:'id',autoIncrement:true});
+        store.createIndex('date','date',{unique:false});
+      };
+      req.onsuccess = () => { db=req.result; resolve(db); };
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function allEntries() {
+    return new Promise((resolve,reject) => {
+      const req = db.transaction(STORE,'readonly').objectStore(STORE).getAll();
+      req.onsuccess=()=>resolve(req.result);
+      req.onerror=()=>reject(req.error);
+    });
+  }
+  function addEntry(date, kwh) {
+    return new Promise((resolve,reject) => {
+      const req=db.transaction(STORE,'readwrite').objectStore(STORE).add({date,kwh});
+      req.onsuccess=()=>resolve();
+      req.onerror=()=>reject(req.error);
+    });
+  }
+  function deleteAll() {
+    return new Promise((resolve,reject) => {
+      const req=db.transaction(STORE,'readwrite').objectStore(STORE).clear();
+      req.onsuccess=()=>resolve();
+      req.onerror=()=>reject(req.error);
+    });
+  }
+  function totals(entries, predicate) {
+    return entries.filter(predicate).reduce((sum,e)=>sum+Number(e.kwh),0);
+  }
+  async function render() {
+    const entries=await allEntries();
+    const today=new Date(), todayKey=dateKey(today), thisMonth=todayKey.slice(0,7), thisYear=String(today.getFullYear());
+    $('monthTotal').textContent=fmt(totals(entries,e=>monthKey(e.date)===thisMonth));
+    $('yearTotal').textContent=fmt(totals(entries,e=>yearKey(e.date)===thisYear))+' kWh';
+    $('entryCount').textContent=entries.filter(e=>monthKey(e.date)===thisMonth).length;
+
+    const years=[...new Set([thisYear,...entries.map(e=>yearKey(e.date))])].sort().reverse();
+    const selected=$('historyYear').value;
+    $('historyYear').innerHTML=years.map(y=>`<option value="${y}">${y}</option>`).join('');
+    $('historyYear').value=years.includes(selected)?selected:thisYear;
+
+    const chosen=$('historyYear').value;
+    const byMonth={};
+    entries.filter(e=>yearKey(e.date)===chosen).forEach(e=>{
+      const m=monthKey(e.date);
+      byMonth[m]=(byMonth[m]||0)+Number(e.kwh);
+    });
+    const months=Object.keys(byMonth).sort().reverse();
+    $('history').innerHTML=months.length ? months.map(m=>{
+      const [y,mo]=m.split('-').map(Number);
+      const label=new Date(y,mo-1,1).toLocaleDateString(undefined,{month:'long'});
+      return `<div class="item"><div>${label}<small>${entries.filter(e=>monthKey(e.date)===m).length} entries</small></div><div class="amount">${fmt(byMonth[m])} kWh</div></div>`;
+    }).join('') : '<div class="empty">No entries for this year yet.</div>';
+  }
+
+  $('add').addEventListener('click', async()=>{
+    const value=Number($('usage').value);
+    if(!Number.isFinite(value)||value<=0){$('message').textContent='Enter a number greater than zero.';return;}
+    await addEntry(dateKey(new Date()),value);
+    $('usage').value='';
+    $('message').textContent=`Added ${fmt(value)} kWh for today.`;
+    await render();
+  });
+  $('usage').addEventListener('keydown',e=>{if(e.key==='Enter')$('add').click();});
+  $('historyYear').addEventListener('change',render);
+  $('export').addEventListener('click',async()=>{
+    const entries=(await allEntries()).sort((a,b)=>a.date.localeCompare(b.date));
+    const csv='Date,Consumed (kWh)\\n'+entries.map(e=>`${e.date},${e.kwh}`).join('\\n');
+    const blob=new Blob([csv],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob),a=document.createElement('a');
+    a.href=url;a.download='ev-electricity-usage.csv';a.click();URL.revokeObjectURL(url);
+  });
+  $('clear').addEventListener('click',async()=>{
+    if(confirm('Delete every saved entry? This cannot be undone.')){await deleteAll();$('message').textContent='All entries deleted.';await render();}
+  });
+  openDB().then(render).catch(()=>{$('message').textContent='Could not open local database in this browser.';});
+  if('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('./sw.js').catch(()=>{});
+})();
+</script>
+</body>
+</html>
